@@ -1,0 +1,294 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>لوحة التحكم الإدارية</title>
+<link rel="stylesheet" href="css/style.css" />
+</head>
+<body>
+
+<!-- شاشة تسجيل دخول الأدمن -->
+<div class="vault-shell" id="admin-login-shell">
+  <form class="auth-card" id="admin-login-form">
+    <p class="eyebrow">لوحة التحكم</p>
+    <h1>دخول صاحبة المكتب</h1>
+    <p class="hint">هذا الدخول مخصص لإدارة الموكلين والقضايا فقط.</p>
+    <p class="error-text" id="admin-login-error" style="display:none;"></p>
+    <div class="field">
+      <label>البريد الإلكتروني</label>
+      <input type="email" id="admin-email" required />
+    </div>
+    <div class="field">
+      <label>كلمة المرور</label>
+      <input type="password" id="admin-password" required />
+    </div>
+    <button type="submit" class="btn-submit" id="admin-login-btn">دخول</button>
+  </form>
+</div>
+
+<!-- رسالة عدم وجود صلاحية -->
+<div class="vault-shell" id="admin-denied-shell" style="display:none;">
+  <div class="auth-card" style="text-align:center;">
+    <p class="hint" style="margin:0;">هذا الحساب غير مصرّح له بالدخول إلى لوحة التحكم الإدارية.</p>
+  </div>
+</div>
+
+<!-- لوحة التحكم -->
+<div id="admin-dashboard" style="display:none;">
+  <div class="admin-topbar">
+    <a href="index.html" class="logo serif">أ/هدى <span style="color:var(--bronze)">خميس</span></a>
+    <button class="logout-btn" id="admin-logout-btn">تسجيل الخروج</button>
+  </div>
+
+  <main class="admin-wrap">
+
+    <h2 class="serif admin-section-title">إضافة موكل جديد وقضيته</h2>
+    <div class="panel">
+      <p class="success-text" id="add-client-success" style="display:none;"></p>
+      <p class="error-text" id="add-client-error" style="display:none;"></p>
+
+      <form id="add-client-form">
+        <div class="field"><label>اسم الموكل الكامل</label><input type="text" id="c-fullname" required /></div>
+        <div class="field"><label>اللقب (اختياري، مثال: الأستاذ)</label><input type="text" id="c-title" /></div>
+        <div class="field"><label>البريد الإلكتروني لدخول الموكل</label><input type="email" id="c-email" required /></div>
+        <div class="field"><label>كلمة مرور مؤقتة للموكل</label><input type="text" id="c-password" required minlength="6" /></div>
+        <div class="field"><label>رقم القضية</label><input type="text" id="c-case-number" required /></div>
+        <div class="field"><label>عنوان القضية</label><input type="text" id="c-case-title" required /></div>
+
+        <label style="display:block; font-size:12px; color:var(--slate); margin-bottom:10px;">مراحل القضية</label>
+        <div id="stage-rows"></div>
+        <button type="button" class="btn-secondary" id="add-stage-row" style="margin-bottom:22px;">+ إضافة مرحلة</button>
+
+        <button type="submit" class="btn-submit" id="add-client-btn">إنشاء الموكل والقضية</button>
+      </form>
+    </div>
+
+    <h2 class="serif admin-section-title">الموكلون الحاليون</h2>
+    <div id="clients-list">
+      <p class="loading-text">جارٍ التحميل...</p>
+    </div>
+
+  </main>
+</div>
+
+<script type="module">
+  import { auth, db, firebaseConfig } from "./js/firebase-config.js";
+  import { initializeApp, deleteApp } from "https://www.gstatic.com/firebasejs/10.13.0/firebase-app.js";
+  import {
+    onAuthStateChanged, signInWithEmailAndPassword, signOut,
+    getAuth, createUserWithEmailAndPassword
+  } from "https://www.gstatic.com/firebasejs/10.13.0/firebase-auth.js";
+  import {
+    doc, getDoc, setDoc, addDoc, updateDoc, collection, getDocs, query, orderBy, Timestamp
+  } from "https://www.gstatic.com/firebasejs/10.13.0/firebase-firestore.js";
+
+  const loginShell = document.getElementById("admin-login-shell");
+  const deniedShell = document.getElementById("admin-denied-shell");
+  const dashboard = document.getElementById("admin-dashboard");
+
+  // ----- تسجيل دخول الأدمن -----
+  document.getElementById("admin-login-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const errorEl = document.getElementById("admin-login-error");
+    errorEl.style.display = "none";
+    try {
+      await signInWithEmailAndPassword(
+        auth,
+        document.getElementById("admin-email").value,
+        document.getElementById("admin-password").value
+      );
+    } catch (err) {
+      errorEl.textContent = "بيانات الدخول غير صحيحة.";
+      errorEl.style.display = "block";
+    }
+  });
+
+  document.getElementById("admin-logout-btn").addEventListener("click", () => signOut(auth));
+
+  onAuthStateChanged(auth, async (user) => {
+    if (!user) {
+      loginShell.style.display = "flex";
+      deniedShell.style.display = "none";
+      dashboard.style.display = "none";
+      return;
+    }
+
+    const adminSnap = await getDoc(doc(db, "admins", user.uid));
+    if (!adminSnap.exists()) {
+      loginShell.style.display = "none";
+      deniedShell.style.display = "flex";
+      dashboard.style.display = "none";
+      return;
+    }
+
+    loginShell.style.display = "none";
+    deniedShell.style.display = "none";
+    dashboard.style.display = "block";
+    loadClients();
+  });
+
+  // ----- صفوف مراحل القضية الديناميكية -----
+  const stageRows = document.getElementById("stage-rows");
+
+  function addStageRow(title = "", note = "", status = "upcoming") {
+    const row = document.createElement("div");
+    row.className = "stage-row";
+    row.innerHTML = `
+      <input type="text" placeholder="اسم المرحلة" class="stage-title-input" value="${title}" />
+      <input type="text" placeholder="ملاحظة / تاريخ" class="stage-note-input" value="${note}" />
+      <select class="stage-status-input">
+        <option value="upcoming" ${status === "upcoming" ? "selected" : ""}>قادمة</option>
+        <option value="active" ${status === "active" ? "selected" : ""}>نشطة</option>
+        <option value="completed" ${status === "completed" ? "selected" : ""}>مكتملة</option>
+      </select>
+      <button type="button" class="icon-btn remove-stage-btn">✕</button>
+    `;
+    row.querySelector(".remove-stage-btn").addEventListener("click", () => row.remove());
+    stageRows.appendChild(row);
+  }
+
+  document.getElementById("add-stage-row").addEventListener("click", () => addStageRow());
+  addStageRow("استلام الملف ومراجعة الأدلة الأولية", "", "active");
+
+  // ----- إنشاء موكل جديد + قضيته -----
+  document.getElementById("add-client-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const successEl = document.getElementById("add-client-success");
+    const errorEl = document.getElementById("add-client-error");
+    const btn = document.getElementById("add-client-btn");
+    successEl.style.display = "none";
+    errorEl.style.display = "none";
+    btn.disabled = true;
+    btn.textContent = "جارٍ الإنشاء...";
+
+    const fullName = document.getElementById("c-fullname").value;
+    const title = document.getElementById("c-title").value;
+    const email = document.getElementById("c-email").value;
+    const password = document.getElementById("c-password").value;
+    const caseNumber = document.getElementById("c-case-number").value;
+    const caseTitle = document.getElementById("c-case-title").value;
+
+    const stages = Array.from(stageRows.children).map((row, i) => ({
+      order: i + 1,
+      title: row.querySelector(".stage-title-input").value,
+      note: row.querySelector(".stage-note-input").value,
+      status: row.querySelector(".stage-status-input").value,
+    })).filter((s) => s.title);
+
+    // تطبيق ثانوي مؤقت عشان إنشاء حساب الموكل من غير ما يخرّجك إنتِ من حسابك كأدمن
+    const secondaryApp = initializeApp(firebaseConfig, "SecondaryAdminApp-" + Date.now());
+    const secondaryAuth = getAuth(secondaryApp);
+
+    try {
+      const cred = await createUserWithEmailAndPassword(secondaryAuth, email, password);
+      const uid = cred.user.uid;
+      await signOut(secondaryAuth);
+      await deleteApp(secondaryApp);
+
+      await setDoc(doc(db, "clients", uid), { fullName, title, email });
+
+      const caseRef = doc(collection(db, "clients", uid, "cases"));
+      await setDoc(caseRef, { caseNumber, title: caseTitle, status: "قيد المتابعة" });
+
+      for (const stage of stages) {
+        await setDoc(doc(collection(caseRef, "stages")), stage);
+      }
+
+      successEl.textContent = `تم إنشاء الموكل بنجاح. بيانات الدخول: ${email} / ${password}`;
+      successEl.style.display = "block";
+      document.getElementById("add-client-form").reset();
+      stageRows.innerHTML = "";
+      addStageRow("استلام الملف ومراجعة الأدلة الأولية", "", "active");
+      loadClients();
+    } catch (err) {
+      console.error(err);
+      errorEl.textContent = err.code === "auth/email-already-in-use"
+        ? "هذا البريد الإلكتروني مستخدم بالفعل لموكل آخر."
+        : "حدث خطأ: " + err.message;
+      errorEl.style.display = "block";
+    } finally {
+      btn.disabled = false;
+      btn.textContent = "إنشاء الموكل والقضية";
+    }
+  });
+
+  // ----- عرض الموكلين الحاليين وإدارة مراحلهم ومستنداتهم -----
+  async function loadClients() {
+    const listEl = document.getElementById("clients-list");
+    listEl.innerHTML = `<p class="loading-text">جارٍ التحميل...</p>`;
+
+    const clientsSnap = await getDocs(collection(db, "clients"));
+    if (clientsSnap.empty) {
+      listEl.innerHTML = `<p class="loading-text">لا يوجد موكلون بعد.</p>`;
+      return;
+    }
+
+    listEl.innerHTML = "";
+
+    for (const clientDoc of clientsSnap.docs) {
+      const client = clientDoc.data();
+      const casesSnap = await getDocs(collection(db, "clients", clientDoc.id, "cases"));
+
+      for (const caseDoc of casesSnap.docs) {
+        const legalCase = caseDoc.data();
+        const caseRef = caseDoc.ref;
+
+        const stagesSnap = await getDocs(query(collection(caseRef, "stages"), orderBy("order")));
+
+        const item = document.createElement("div");
+        item.className = "client-item";
+        item.innerHTML = `
+          <div class="client-head">
+            <span class="client-name">${client.title ?? ""} ${client.fullName}</span>
+            <span class="case-meta">${legalCase.caseNumber} — ${legalCase.title}</span>
+          </div>
+          <div class="stages-holder"></div>
+          <div class="doc-add-row">
+            <input type="text" class="new-doc-name" placeholder="اسم المستند الجديد" />
+            <input type="text" class="new-doc-url" placeholder="رابط المستند (اختياري)" />
+            <button type="button" class="btn-secondary add-doc-btn">+ إضافة مستند</button>
+          </div>
+        `;
+
+        const stagesHolder = item.querySelector(".stages-holder");
+        stagesSnap.docs.forEach((stageDoc) => {
+          const stage = stageDoc.data();
+          const line = document.createElement("div");
+          line.className = "stage-line";
+          line.innerHTML = `
+            <span class="stage-title">${stage.title}</span>
+            <select class="stage-status-select">
+              <option value="upcoming" ${stage.status === "upcoming" ? "selected" : ""}>قادمة</option>
+              <option value="active" ${stage.status === "active" ? "selected" : ""}>نشطة</option>
+              <option value="completed" ${stage.status === "completed" ? "selected" : ""}>مكتملة</option>
+            </select>
+          `;
+          line.querySelector(".stage-status-select").addEventListener("change", async (e) => {
+            await updateDoc(stageDoc.ref, { status: e.target.value });
+          });
+          stagesHolder.appendChild(line);
+        });
+
+        item.querySelector(".add-doc-btn").addEventListener("click", async () => {
+          const nameInput = item.querySelector(".new-doc-name");
+          const urlInput = item.querySelector(".new-doc-url");
+          if (!nameInput.value) return;
+          await addDoc(collection(caseRef, "documents"), {
+            name: nameInput.value,
+            fileUrl: urlInput.value || "#",
+            isNew: true,
+            createdAt: Timestamp.now(),
+          });
+          nameInput.value = "";
+          urlInput.value = "";
+        });
+
+        listEl.appendChild(item);
+      }
+    }
+  }
+</script>
+
+</body>
+</html>

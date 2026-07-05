@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>إنشاء بيانات تجريبية</title>
+<link rel="stylesheet" href="css/style.css" />
+</head>
+<body>
+
+<div class="vault-shell">
+  <div class="auth-card">
+    <p class="eyebrow">إعداد أولي</p>
+    <h1 class="serif">إنشاء بيانات تجريبية</h1>
+    <p class="hint">
+      اضغطي الزرار مرة واحدة بس عشان تتنشأ بيانات موكل تجريبي وقضية كاملة
+      في Firebase. بعد كده احذفي هذا الملف (seed.html) من مشروعك لأنه
+      لغرض الإعداد فقط.
+    </p>
+    <p class="error-text" id="msg" style="display:none; color:var(--slate);"></p>
+    <button class="btn-submit" id="seed-btn">إنشاء البيانات التجريبية</button>
+  </div>
+</div>
+
+<script type="module">
+  import { auth, db } from "./js/firebase-config.js";
+  import { createUserWithEmailAndPassword } from "https://www.gstatic.com/firebasejs/10.13.0/firebase-auth.js";
+  import { doc, setDoc, collection, Timestamp } from "https://www.gstatic.com/firebasejs/10.13.0/firebase-firestore.js";
+
+  const btn = document.getElementById("seed-btn");
+  const msg = document.getElementById("msg");
+
+  btn.addEventListener("click", async () => {
+    btn.disabled = true;
+    msg.style.display = "block";
+    msg.style.color = "var(--slate)";
+    msg.textContent = "جارٍ الإنشاء...";
+
+    const DEMO_EMAIL = "client@demo.com";
+    const DEMO_PASSWORD = "Vault@2026";
+
+    try {
+      const cred = await createUserWithEmailAndPassword(auth, DEMO_EMAIL, DEMO_PASSWORD);
+      const uid = cred.user.uid;
+
+      await setDoc(doc(db, "clients", uid), {
+        fullName: "سارة العبدالله",
+        title: "الأستاذة",
+        email: DEMO_EMAIL,
+      });
+
+      const caseRef = doc(collection(db, "clients", uid, "cases"));
+      await setDoc(caseRef, {
+        caseNumber: "2026-CR-1187",
+        title: "قضية إثبات جنائي - أدلة رقمية",
+        status: "قيد المتابعة",
+      });
+
+      const stages = [
+        { order: 1, title: "استلام الملف ومراجعة الأدلة الأولية", note: "اكتملت في 02/06/2026", status: "completed" },
+        { order: 2, title: "تحليل التقرير الجنائي الفني", note: "اكتملت في 20/06/2026", status: "completed" },
+        { order: 3, title: "إعداد مذكرة الدفاع", note: "تاريخ الانتهاء المتوقع: 15/07/2026", status: "active" },
+        { order: 4, title: "جلسة الاستماع أمام المحكمة", note: "تاريخ الجلسة المتوقع: 05/08/2026", status: "upcoming" },
+        { order: 5, title: "صدور الحكم", note: "بانتظار تحديد الموعد", status: "upcoming" },
+      ];
+      for (const stage of stages) {
+        await setDoc(doc(collection(caseRef, "stages")), stage);
+      }
+
+      const documents = [
+        { name: "التقرير الجنائي الفني - نسخة أولية.pdf", fileUrl: "#", isNew: true, createdAt: Timestamp.now() },
+        { name: "مذكرة الحقوق والواجبات.pdf", fileUrl: "#", isNew: false, createdAt: Timestamp.now() },
+        { name: "محضر الجلسة التمهيدية.pdf", fileUrl: "#", isNew: false, createdAt: Timestamp.now() },
+      ];
+      for (const document_ of documents) {
+        await setDoc(doc(collection(caseRef, "documents")), document_);
+      }
+
+      msg.style.color = "#2e7d32";
+      msg.textContent = "تم بنجاح! سجّلي الدخول الآن من صفحة vault-login.html";
+    } catch (err) {
+      console.error(err);
+      msg.style.color = "#c0392b";
+      msg.textContent = err.code === "auth/email-already-in-use"
+        ? "البيانات التجريبية موجودة بالفعل — سجّلي الدخول مباشرة."
+        : "حدث خطأ: " + err.message;
+      btn.disabled = false;
+    }
+  });
+</script>
+
+</body>
+</html>

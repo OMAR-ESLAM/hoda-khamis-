@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>بوابة الموكلين | لوحة التحكم</title>
+<link rel="stylesheet" href="css/style.css" />
+</head>
+<body>
+
+<div class="top-bar">
+  <a href="index.html" class="logo serif">المستشارة <span style="color:var(--bronze)">القانونية</span></a>
+  <button class="logout-btn" id="logout-btn">تسجيل الخروج</button>
+</div>
+
+<main class="dashboard" id="dashboard-content">
+  <p class="loading-text">جارٍ تحميل بيانات قضيتك...</p>
+</main>
+
+<script type="module">
+  import { auth, db } from "./js/firebase-config.js";
+  import { onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/10.13.0/firebase-auth.js";
+  import { doc, getDoc, collection, getDocs, query, orderBy } from "https://www.gstatic.com/firebasejs/10.13.0/firebase-firestore.js";
+
+  const content = document.getElementById("dashboard-content");
+
+  document.getElementById("logout-btn").addEventListener("click", async () => {
+    await signOut(auth);
+    window.location.href = "vault-login.html";
+  });
+
+  onAuthStateChanged(auth, async (user) => {
+    if (!user) {
+      window.location.href = "vault-login.html";
+      return;
+    }
+
+    try {
+      // بيانات الموكل مخزنة في clients/{uid}
+      const clientSnap = await getDoc(doc(db, "clients", user.uid));
+      if (!clientSnap.exists()) {
+        content.innerHTML = `<p class="loading-text">لا توجد بيانات مرتبطة بحسابك حالياً.</p>`;
+        return;
+      }
+      const clientData = clientSnap.data();
+
+      // أول قضية مرتبطة بالموكل: clients/{uid}/cases/{caseId}
+      const casesSnap = await getDocs(collection(db, "clients", user.uid, "cases"));
+      if (casesSnap.empty) {
+        content.innerHTML = `<p class="loading-text">لا توجد قضية مرتبطة بحسابك حالياً.</p>`;
+        return;
+      }
+      const caseDoc = casesSnap.docs[0];
+      const caseData = caseDoc.data();
+      const caseRef = caseDoc.ref;
+
+      const stagesSnap = await getDocs(query(collection(caseRef, "stages"), orderBy("order")));
+      const stages = stagesSnap.docs.map((d) => d.data());
+
+      const docsSnap = await getDocs(query(collection(caseRef, "documents"), orderBy("createdAt", "desc")));
+      const documents = docsSnap.docs.map((d) => d.data());
+
+      render(clientData, caseData, stages, documents);
+    } catch (err) {
+      console.error(err);
+      content.innerHTML = `<p class="loading-text">حدث خطأ أثناء تحميل بيانات القضية.</p>`;
+    }
+  });
+
+  function render(client, legalCase, stages, documents) {
+    content.innerHTML = `
+      <p class="eyebrow fade-up visible">بوابة الموكلين</p>
+      <h1 class="serif fade-up visible" style="font-size:28px;">أهلاً بك يا ${client.title ?? ""} ${client.fullName}</h1>
+      <p style="color:var(--slate); margin-top:10px;">
+        نحن نتابع قضيتك رقم <span style="color:var(--charcoal)">${legalCase.caseNumber}</span> — ${legalCase.title}
+      </p>
+
+      <div class="dashboard-grid">
+        <div class="panel">
+          <h2 class="serif">مراحل القضية</h2>
+          <div class="timeline">
+            ${stages.map(stageHTML).join("")}
+          </div>
+        </div>
+
+        <div class="panel">
+          <h2 class="serif">مركز الوثائق</h2>
+          <div class="doc-list">
+            ${documents.length ? documents.map(docHTML).join("") : `<p style="color:var(--slate); font-size:14px;">لا توجد مستندات مرفوعة حتى الآن.</p>`}
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  function stageHTML(stage) {
+    return `
+      <div class="timeline-item ${stage.status}">
+        <span class="timeline-dot"></span>
+        <p class="title">${stage.title}</p>
+        ${stage.note ? `<p class="note">${stage.note}</p>` : ""}
+      </div>
+    `;
+  }
+
+  function docHTML(doc) {
+    const date = doc.createdAt?.toDate ? doc.createdAt.toDate() : new Date();
+    const formatted = new Intl.DateTimeFormat("ar-EG", { day: "2-digit", month: "2-digit", year: "numeric" }).format(date);
+    return `
+      <a href="${doc.fileUrl}" class="doc-item">
+        <span class="doc-name">
+          ${doc.isNew ? `<span class="doc-new-dot"></span>` : ""}
+          ${doc.name}
+        </span>
+        <span class="doc-date">${formatted}</span>
+      </a>
+    `;
+  }
+</script>
+
+</body>
+</html>
